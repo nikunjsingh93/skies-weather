@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Weather</string>
+    <string name="w_2x1">Current weather 2x1</string>
+    <string name="w_2x2">Current weather 2x2</string>
+    <string name="w_4x1">Current weather 4x1</string>
+    <string name="w_4x2">Current weather and forecast 4x2</string>
+    <string name="w_desc">Current weather and forecast</string>
+    <string name="w_clock">Weather and clock</string>
+</resources>

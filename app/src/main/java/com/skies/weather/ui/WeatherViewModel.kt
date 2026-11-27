@@ -1,0 +1,122 @@
+package com.skies.weather.ui
+
+import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.skies.weather.data.Locator
+import com.skies.weather.data.Place
+import com.skies.weather.data.Store
+import com.skies.weather.data.Units
+import com.skies.weather.data.Weather
+import com.skies.weather.widget.WidgetUpdater
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class WeatherViewModel(app: Application) : AndroidViewModel(app) {
+    private val store = Store(app)
+
+    var places by mutableStateOf(store.places())
+        private set
+    val weather = mutableStateMapOf<String, Weather>()
+    var refreshing by mutableStateOf(false)
+        private set
+    var locating by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+    var units by mutableStateOf(store.units)
+        private set
+    val useF: Boolean get() = units.useF
+
+    fun updateUnits(u: Units) {
+        units = u
+        store.units = u
+        WidgetUpdater.updateAll(getApplication())
+    }
+
+    /** Pushes the latest cached data to home screen widgets. */
+    fun syncWidgets() = WidgetUpdater.updateAll(getApplication())
+    var askedLocation: Boolean
+        get() = store.askedLocation
+        set(v) { store.askedLocation = v }
+
+    init {
+        places.forEach { p -> store.cached(p)?.let { weather[p.id] = it } }
+        refreshAll()
+    }
+
+    fun refreshAll() {
+        if (refreshing) return
+        refreshing = true
+        viewModelScope.launch {
+            if (Locator.hasPermission(getApplication())) updateCurrentLocation()
+            val list = places
+            withContext(Dispatchers.IO) {
+                list.map { p -> async { p to runCatching { store.load(p) } } }.awaitAll()
+            }.forEach { (p, r) ->
+                r.onSuccess { weather[p.id] = it }.onFailure { error = "Couldn't update weather. Check your connection." }
+            }
+            refreshing = false
+            WidgetUpdater.updateAll(getApplication())
+        }
+    }
+
+    private suspend fun updateCurrentLocation() {
+        locating = true
+        val cur = runCatching { Locator.currentPlace(getApplication()) }.getOrNull()
+        locating = false
+        if (cur != null) {
+            val rest = places.filterNot { it.isCurrent }
+            updatePlaces(listOf(cur) + rest)
+        }
+    }
+
+    fun onLocationGranted() {
+        viewModelScope.launch {
+            updateCurrentLocation()
+            places.firstOrNull { it.isCurrent }?.let { load(it) }
+        }
+    }
+
+    private fun load(p: Place) {
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { store.load(p) } }
+                .onSuccess { weather[p.id] = it; WidgetUpdater.updateAll(getApplication()) }
+                .onFailure { error = "Couldn't load weather for ${p.name}." }
+        }
+    }
+
+    /** Adds a place (or returns the index of an existing one) and loads it. */
+    fun addPlace(p: Place): Int {
+        val existing = places.indexOfFirst { it.id == p.id || (Math.abs(it.lat - p.lat) < 0.01 && Math.abs(it.lon - p.lon) < 0.01) }
+        if (existing >= 0) return existing
+        updatePlaces(places + p)
+        load(p)
+        return places.lastIndex
+    }
+
+    fun removePlace(id: String) {
+        updatePlaces(places.filterNot { it.id == id })
+        weather.remove(id)
+        store.forget(id)
+        WidgetUpdater.updateAll(getApplication())
+    }
+
+    fun moveToTop(id: String) {
+        val p = places.firstOrNull { it.id == id } ?: return
+        updatePlaces(listOf(p) + places.filterNot { it.id == id })
+        WidgetUpdater.updateAll(getApplication())
+    }
+
+
+    private fun updatePlaces(list: List<Place>) {
+        places = list
+        store.savePlaces(list)
+    }
+}
