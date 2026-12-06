@@ -73,6 +73,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        vm.onResume()
+    }
+
     override fun onStop() {
         super.onStop()
         vm.syncWidgets()

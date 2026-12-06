@@ -51,6 +51,20 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         refreshAll()
     }
 
+    /**
+     * Called each time the screen comes back. Reopening the app resumes this same instance, so
+     * pick up places and data the widgets' background refresh fetched meanwhile, then refresh
+     * if anything is older than [RESUME_STALE_MS].
+     */
+    fun onResume() {
+        places = store.places()
+        places.forEach { p ->
+            store.cached(p)?.let { c -> if (c.fetchedAt > (weather[p.id]?.fetchedAt ?: 0)) weather[p.id] = c }
+        }
+        val oldest = places.minOfOrNull { weather[it.id]?.fetchedAt ?: 0L } ?: return
+        if (System.currentTimeMillis() - oldest > RESUME_STALE_MS) refreshAll()
+    }
+
     fun refreshAll() {
         if (refreshing) return
         refreshing = true
@@ -119,4 +133,6 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         places = list
         store.savePlaces(list)
     }
+
+    private companion object { const val RESUME_STALE_MS = 10 * 60_000L }
 }
